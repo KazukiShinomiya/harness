@@ -1,3 +1,49 @@
 #!/bin/sh
-# 受け渡し専用。詳細は _passthrough.sh を参照。
-exec "$(dirname "$0")/_passthrough.sh" push-to-checkout "$@"
+# push-to-checkout だけは受け渡しにしない。
+#
+# 他の hook と違い、この hook は「置いてあること」自体が git の挙動を変える。
+# receive.denyCurrentBranch=updateInstead のとき、git はこの hook があれば作業ツリーの
+# 更新を丸ごと任せ、無いときだけ自分で更新する。受け渡しだけをして 0 で返すと、
+# push は成功し HEAD は進むのに、インデックスと作業ツリーは古いまま残る。エラーは出ない
+# （2026-12-26、.53 への push で実測）。
+#
+# そこで、ローカルの hook があればそれに任せ、無ければ git 本体の既定
+# （builtin/receive-pack.c の push_to_deploy）と同じ手順を踏む。
+#   1. 作業ツリーとインデックスがきれいか確かめる（汚れていれば push を断る）
+#   2. read-tree -u -m で、今の HEAD から新しい commit へ作業ツリーを進める
+set -u
+
+new="${1:-}"
+[ -n "$new" ] || {
+	printf 'push-to-checkout: 新しい commit が渡されなかった\n' >&2
+	exit 1
+}
+
+common_dir=$(git rev-parse --git-common-dir 2>/dev/null) || exit 1
+local_hook="$common_dir/hooks/push-to-checkout"
+if [ -f "$local_hook" ] && [ -x "$local_hook" ]; then
+	# 自分自身を呼ばないこと。core.hooksPath がリポジトリ内を指している場合に無限再帰する。
+	self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+	hook_dir=$(CDPATH= cd -- "$(dirname -- "$local_hook")" && pwd -P) || exit 1
+	if [ "$self_dir" != "$hook_dir" ]; then
+		exec "$local_hook" "$@"
+	fi
+fi
+
+git update-index -q --ignore-submodules --refresh
+if ! git diff-files --quiet --ignore-submodules --; then
+	printf 'push-to-checkout: 作業ツリーに commit していない変更があるので更新しない\n' >&2
+	exit 1
+fi
+
+if git rev-parse --verify -q HEAD >/dev/null; then
+	if ! git diff-index --quiet --cached --ignore-submodules HEAD --; then
+		printf 'push-to-checkout: インデックスに commit していない変更があるので更新しない\n' >&2
+		exit 1
+	fi
+	exec git read-tree -u -m HEAD "$new"
+fi
+
+# HEAD がまだ無い（空のリポジトリへの最初の push）。空の tree から進める。
+empty=$(git hash-object -t tree /dev/null) || exit 1
+exec git read-tree -u -m "$empty" "$new"

@@ -202,15 +202,23 @@ git config guardrails.disable true      # このリポジトリでは切る
 一切実行されない**ことになる。しかも何の警告も出ない。まさにこのリポジトリが潰そうとしている
 「黙って壊れる」ものになる。
 
-そこで受け渡し専用のフックを全種類ぶん置いてある（`_passthrough.sh` と 14 個のシム）。
+そこで受け渡し専用のフックを全種類ぶん置いてある（`_passthrough.sh` と 13 個のシム）。
 判定は何もせず、ローカルの実装をそのまま呼ぶだけ。
 
 ```
 applypatch-msg  pre-applypatch  post-applypatch  pre-merge-commit
 prepare-commit-msg  commit-msg  post-commit  pre-rebase
 post-checkout  post-merge  pre-auto-gc  post-rewrite
-push-to-checkout  sendemail-validate
+sendemail-validate
 ```
+
+**`push-to-checkout` だけは受け渡しにしない。** この hook は置いてあること自体が git の挙動を
+変える。`receive.denyCurrentBranch=updateInstead` のとき、git はこの hook があれば作業ツリーの
+更新を丸ごと任せ、無いときだけ自分で更新する。以前は受け渡しのシムを置いていたため、ローカルに
+hook が無いと何もせず 0 で返り、**push は成功して HEAD だけが進み、作業ツリーは古いまま残った**。
+エラーは出ない（2026-12-26、.53 へ remote 代わりに push して実測）。今は専用の
+`githooks/push-to-checkout` が、ローカルの hook があればそれに任せ、無ければ git 本体の既定
+（`push_to_deploy`）と同じく、作業ツリーとインデックスがきれいか確かめてから `read-tree -u -m` で進める。
 
 実測で確認済み。受け渡しを置く前は `commit-msg` が黙って無効化されたが、置いた後は
 `commit-msg` `prepare-commit-msg` `post-commit` `post-checkout` すべてが動く。
@@ -492,6 +500,7 @@ exit code はいずれも正常で、`ask` という決定の扱いだけが飛�
 | **v2.1.229** | ネイティブ（Linux 6.8） | **`permissions` の `ask`** | **確認ダイアログが出る** |
 | v2.1.288 | WSL2（Linux 5.15） | PreToolUse の `ask` | 確認ダイアログが出る（出どころの文言は未確認） |
 | v2.1.288 | WSL2（Linux 5.15） | `permissions` の `ask` | 確認ダイアログが出る（`allow` 上書きでない測り方。既定の確認と区別できていない） |
+| v2.1.358 | ネイティブ（Linux 6.8、.53） | PreToolUse の `ask` | 確認ダイアログが出る（2026-12-26。**auto mode** で測った。出どころの文言は未確認） |
 
 `deny` はどの版・どのマシン・どちらの経路でも効く。フックが発火していることも別途
 確かめてある（`guard.sh` の先頭にタイムスタンプを追記させると、Bash 呼び出しごとに

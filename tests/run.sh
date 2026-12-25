@@ -642,6 +642,62 @@ for h in commit-msg prepare-commit-msg post-commit; do
 		|| ng "$h が黙って無効化された"
 done
 
+# push-to-checkout は置いてあるだけで updateInstead の作業ツリー更新を奪う。
+# 受け渡しだけだと HEAD が進んで作業ツリーが古いまま残った（2026-12-26 の実測）。
+# ptc_repo <dir> [branch]: hooksPath と updateInstead を設定した受け側を作る
+ptc_repo() {
+	git init -q -b "${2:-master}" "$1"
+	git -C "$1" config core.hooksPath "$ROOT/githooks"
+	git -C "$1" config receive.denyCurrentBranch updateInstead
+	git -C "$1" config user.name t
+	git -C "$1" config user.email t@example.com
+}
+ptc_clean() { [ -z "$(git -C "$1" status --porcelain)" ]; }
+
+ptc_repo "$TMP/ptc-dst"
+echo one > "$TMP/ptc-dst/f.txt"
+git -C "$TMP/ptc-dst" add f.txt
+git -C "$TMP/ptc-dst" commit -qm one >/dev/null 2>&1
+git clone -q "$TMP/ptc-dst" "$TMP/ptc-src" 2>/dev/null
+git -C "$TMP/ptc-src" config user.name t
+git -C "$TMP/ptc-src" config user.email t@example.com
+echo two > "$TMP/ptc-src/f.txt"
+git -C "$TMP/ptc-src" commit -qam two >/dev/null 2>&1
+git -C "$TMP/ptc-src" push -q origin master >/dev/null 2>&1
+if [ "$(cat "$TMP/ptc-dst/f.txt")" = two ] && ptc_clean "$TMP/ptc-dst"; then
+	ok 'push-to-checkout: ローカル hook が無ければ作業ツリーを進める（updateInstead）'
+else
+	ng 'push-to-checkout: HEAD だけ進んで作業ツリーが古いまま'
+fi
+
+echo dirty > "$TMP/ptc-dst/f.txt"
+echo three > "$TMP/ptc-src/f.txt"
+git -C "$TMP/ptc-src" commit -qam three >/dev/null 2>&1
+if git -C "$TMP/ptc-src" push -q origin master >/dev/null 2>&1; then
+	ng 'push-to-checkout: 作業ツリーが汚れていても push を通した'
+else
+	[ "$(git -C "$TMP/ptc-dst" log -1 --format=%s)" = two ] && [ "$(cat "$TMP/ptc-dst/f.txt")" = dirty ] \
+		&& ok 'push-to-checkout: 作業ツリーが汚れていれば断り、HEAD も中身も動かさない' \
+		|| ng 'push-to-checkout: 断ったのに HEAD か中身が動いた'
+fi
+git -C "$TMP/ptc-dst" checkout -q -- f.txt
+
+printf '#!/bin/sh\ntouch "%s/ptc-local-ran"\nexit 1\n' "$TMP" > "$TMP/ptc-dst/.git/hooks/push-to-checkout"
+chmod +x "$TMP/ptc-dst/.git/hooks/push-to-checkout"
+git -C "$TMP/ptc-src" push -q origin master >/dev/null 2>&1
+[ -f "$TMP/ptc-local-ran" ] && ok 'push-to-checkout: ローカル hook があればそれに任せる' \
+	|| ng 'push-to-checkout: ローカル hook が呼ばれなかった'
+HARNESS_RM_REAL=1 /usr/bin/rm -f "$TMP/ptc-dst/.git/hooks/push-to-checkout"
+
+# 空の受け側（HEAD が無い）への最初の push。.53 へリポジトリを移したときの形。
+ptc_repo "$TMP/ptc-empty"
+git -C "$TMP/ptc-src" push -q "$TMP/ptc-empty" master >/dev/null 2>&1
+if [ "$(cat "$TMP/ptc-empty/f.txt" 2>/dev/null)" = three ] && ptc_clean "$TMP/ptc-empty"; then
+	ok 'push-to-checkout: HEAD の無い受け側にも作業ツリーを作る'
+else
+	ng 'push-to-checkout: 空の受け側の作業ツリーが空のまま'
+fi
+
 # ---------------------------------------------------------------- prose-lint
 section 'prose-lint'
 

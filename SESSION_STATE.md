@@ -1,8 +1,13 @@
 # SESSION_STATE
 
-最終更新: 2026-12-25
+最終更新: 2026-12-26
 
 ## 現在の状況
+
+**2026-12-26 から、主な作業場所は .53（ネイティブ Ubuntu、ssh 別名 `dev53`）に移る。** .53 は今の版に
+追いつかせ、四層・プラグイン 6 つ・Codex がそろった。.53 で `tests/run.sh` は 217 項目すべて成功（`push-to-checkout` を直す前の版）。
+**`githooks/push-to-checkout` を直した**: 受け渡しのシムが updateInstead の作業ツリー更新を黙って奪っていた。
+`tests/run.sh` は **221 項目すべて成功**。
 
 2026-12-25 に **`prose-lint` プラグインを足した**（`b6d003a`、push 済み、Actions の tests は success）。
 書いた `.md` に yomiyasu（`nanaism/yomiyasu`、別に入れるプラグイン）の lint をかけ、候補を返す。
@@ -76,7 +81,14 @@ Codex（OpenAI）を**レビュー専用**で使い始めた。入口は dotfile
 表は「permissions 12 件・git 層適用済み・OS/FS 層適用済み」と書いていたが、この機では
 三層とも入っていなかった。診断を入れた初日にそれが露見した。
 
-## 前回の戦果（2026-12-25: prose-lint）
+## 前回の戦果（2026-12-26: .53 の立ち上げ）
+
+- **`push-to-checkout` の不具合**: WSL 機から .53 へ remote 代わりに push したら、HEAD だけが進み作業ツリーが古いまま残った。エラーは出なかった。git は updateInstead のとき、この hook があれば作業ツリーの更新を任せる。受け渡しのシムはローカルに hook が無いと何もせず 0 で返していた。今は専用のスクリプトが git 本体の既定（`push_to_deploy`）と同じ手順を踏む。古い版に戻すと新しいテスト 4 件が落ちることも確かめた
+- **`ask` を .53 で測った**: v2.1.358、auto mode、PreToolUse の `ask` で確認ダイアログが出た（人間の目視）。文言は見ていない。README の実測表に 1 行足した
+- **自己診断の数え間違い**: `/home/ubuntu` で起動すると、`CLAUDE_PROJECT_DIR` の `.claude/settings.json` が `~/.claude/settings.json` と同じファイルになり、deny を 2 回数える（32 件が 64 件と出る）。直すなら `settings_files()` で同じ実体のパスを 1 度だけ数える。未修正
+- .53 は 2026-08 に一度整えた機だった（このファイルの実測表の「ネイティブ Linux 機」はおそらく .53）。claude は 2.1.233 から 2.1.358 へ上げた
+
+## それ以前の戦果（2026-12-25: prose-lint）
 
 - グローバルの CLAUDE.md の「文の型」は書いてあるだけで、破っても何も起きなかった。その一部を、yomiyasu の lint で機械的に拾う形にした
 - lint の写しは持たない。`installed_plugins.json` の `installPath` から引く
@@ -204,6 +216,7 @@ deny は再起動不要で即座に効くため、先に入れるとエージェ
 
 ## 次の行動
 
+- **（2026-12-26）自己診断の数え間違いを直す**（上の戦果を参照）。1 行で済む見込み
 0. **prose-lint を Codex にかけ直す**（12/27 8:03 以降に枠が戻る）。対象は `b6d003a`。
    あわせて、日常で候補がうるさすぎないか、外れが多い規則（見出しへの `metaphor_label` など）が
    無いかを見て、`ignore_rules` の既定に足すかを決める
