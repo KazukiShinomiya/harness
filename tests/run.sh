@@ -22,6 +22,8 @@ trap 'HARNESS_RM_REAL=1 /usr/bin/rm -rf "$TMP"' EXIT INT TERM
 
 pass=0
 fail=0
+# 後の節で HOME を差し替える。導入済みの実物を探す節のために、元の値を控えておく。
+REAL_HOME=$HOME
 
 ok()  { pass=$((pass + 1)); printf '  ok    %s\n' "$1"; }
 ng()  { fail=$((fail + 1)); printf '  FAIL  %s\n' "$1"; }
@@ -639,6 +641,92 @@ for h in commit-msg prepare-commit-msg post-commit; do
 	[ -f "$TMP/$h-ran" ] && ok "実装していない $h も殺さず委譲する" \
 		|| ng "$h が黙って無効化された"
 done
+
+# ---------------------------------------------------------------- prose-lint
+section 'prose-lint'
+
+PL="$ROOT/plugins/prose-lint/scripts/prose_lint.py"
+mkdir -p "$TMP/pl/doc" "$TMP/pl/fakeyomi/scripts" "$TMP/pl/home/.claude/plugins" "$TMP/pl/doc/.claude"
+# 偽の lint: 標準入力を読み、決まった候補を JSON で返す。excess_list は既定で外れるはず。
+cat > "$TMP/pl/fakeyomi/scripts/yomiyasu_lint.py" <<'EOF'
+import json, sys
+sys.stdin.read()
+json.dump({"tool_version": "fake", "findings": [
+    {"rule": "excess_list", "line": 1, "severity": "warn", "snippet": "リスト行"},
+    {"rule": "metaphor_verb", "line": 3, "severity": "warn", "snippet": "静かに壊れます"},
+    {"rule": "pause_comma", "line": 5, "severity": "info", "snippet": "これは、"}]}, sys.stdout)
+EOF
+FAKE="$TMP/pl/fakeyomi/scripts/yomiyasu_lint.py"
+printf '# t\n\nデータが静かに壊れます。\n' > "$TMP/pl/doc/note.md"
+cp "$TMP/pl/doc/note.md" "$TMP/pl/doc/CLAUDE.md"
+cp "$TMP/pl/doc/note.md" "$TMP/pl/doc/.claude/x.md"
+cp "$TMP/pl/doc/note.md" "$TMP/pl/doc/note.txt"
+
+# pl <file_path> [env...] -- 残りの引数は env に渡す
+pl() {
+	f="$1"; shift
+	printf '{"tool_name":"Write","cwd":"%s","tool_input":{"file_path":"%s"}}' "$TMP/pl/doc" "$f" \
+		| env HOME="$TMP/pl/home" CLAUDE_CONFIG_DIR= "$@" python3 "$PL" 2>/dev/null
+}
+
+out=$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$FAKE")
+ctx=$(printf '%s' "$out" | decode)
+contains '候補を返す' 'metaphor_verb' "$ctx"
+contains '件数を数える（excess_list を除いて 2 件）' '見直し候補 2 件' "$ctx"
+lacks '既定で excess_list を外す' 'excess_list' "$ctx"
+contains '件数は利用者の画面にも出す' 'note.md に見直し候補 2 件' "$(printf '%s' "$out" | sysmsg)"
+contains '相対パスを cwd で解決する' 'metaphor_verb' "$(pl note.md PROSE_LINT_YOMIYASU="$FAKE" | decode)"
+lacks 'ignore_rules で規則を足して外す' 'pause_comma' \
+	"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$FAKE" CLAUDE_PLUGIN_OPTION_IGNORE_RULES=pause_comma | decode)"
+contains 'max_findings を超えた分は件数だけ' 'ほか 1 件' \
+	"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$FAKE" CLAUDE_PLUGIN_OPTION_MAX_FINDINGS=1 | decode)"
+
+empty 'CLAUDE.md は対象外' "$(pl "$TMP/pl/doc/CLAUDE.md" PROSE_LINT_YOMIYASU="$FAKE")"
+empty '.claude/ の下は対象外' "$(pl "$TMP/pl/doc/.claude/x.md" PROSE_LINT_YOMIYASU="$FAKE")"
+empty '.md 以外は対象外' "$(pl "$TMP/pl/doc/note.txt" PROSE_LINT_YOMIYASU="$FAKE")"
+empty 'exclude の glob で外す' \
+	"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$FAKE" CLAUDE_PLUGIN_OPTION_EXCLUDE='other.md,note*')"
+empty '存在しないファイルは黙る' "$(pl "$TMP/pl/doc/none.md" PROSE_LINT_YOMIYASU="$FAKE")"
+
+# lint の場所は installed_plugins.json の installPath から引く
+contains 'yomiyasu が無ければ止めずに理由を出す' 'yomiyasu の lint が見つからない' "$(pl "$TMP/pl/doc/note.md" | sysmsg)"
+printf '{"version":2,"plugins":{"yomiyasu@yomiyasu":[{"installPath":"%s/pl/gone","lastUpdated":"2026-12-26"},{"installPath":"%s/pl/fakeyomi","lastUpdated":"2026-12-25"}]}}' \
+	"$TMP" "$TMP" > "$TMP/pl/home/.claude/plugins/installed_plugins.json"
+contains 'installPath から lint を引く（消えた版は飛ばす）' 'metaphor_verb' "$(pl "$TMP/pl/doc/note.md" | decode)"
+
+printf 'import sys\nsys.stderr.write("boom\\n")\nsys.exit(3)\n' > "$TMP/pl/broken.py"
+contains 'lint が落ちたら終了コードと stderr を出す' '終了コード 3' \
+	"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$TMP/pl/broken.py" | sysmsg)"
+printf 'print("not json")\n' > "$TMP/pl/garbage.py"
+contains 'lint の出力が読めなければそう出す' 'JSON として読めない' \
+	"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$TMP/pl/garbage.py" | sysmsg)"
+python3 -c 'open("'"$TMP"'/pl/doc/big.md","w").write("あ" * 400000)'
+contains '大きすぎるファイルはそう出す' 'バイトを超える' "$(pl "$TMP/pl/doc/big.md" PROSE_LINT_YOMIYASU="$FAKE" | sysmsg)"
+printf '{"tool_version":"fake","findings":[]}' > "$TMP/pl/none.json"
+printf 'import sys\nsys.stdin.read()\nprint(open(sys.argv[0].replace("zero.py","none.json")).read())\n' > "$TMP/pl/zero.py"
+empty '候補 0 件なら黙る' "$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$TMP/pl/zero.py")"
+out=$(printf 'not json' | python3 "$PL" 2>/dev/null); rc=$?
+[ "$rc" -eq 0 ] && ok '壊れた入力でも終了コード 0（止めない）' || ng "壊れた入力で rc=$rc"
+contains '壊れた入力は黙らずに出す' 'JSON として読めない' "$(printf '%s' "$out" | sysmsg)"
+
+# 本物の yomiyasu が入っている機でだけ、実物で 1 件確かめる（CI では入っていない）
+real=$(HOME="$REAL_HOME" python3 -c '
+import json, os, pathlib
+p = pathlib.Path.home() / ".claude/plugins/installed_plugins.json"
+try:
+    for e in json.loads(p.read_text())["plugins"]["yomiyasu@yomiyasu"]:
+        s = pathlib.Path(e["installPath"]) / "scripts/yomiyasu_lint.py"
+        if s.is_file():
+            print(s); break
+except Exception:
+    pass
+' 2>/dev/null)
+if [ -n "$real" ]; then
+	contains '実物の yomiyasu で比喩動詞を拾う' 'metaphor_verb' \
+		"$(pl "$TMP/pl/doc/note.md" PROSE_LINT_YOMIYASU="$real" | decode)"
+else
+	printf '  skip  実物の yomiyasu が未導入\n'
+fi
 
 # ---------------------------------------------------------------- 保護パターンの整合
 section '保護パターンの整合（意図的な重複）'

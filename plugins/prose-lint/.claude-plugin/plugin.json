@@ -1,0 +1,30 @@
+{
+  "name": "prose-lint",
+  "description": "書いた Markdown に yomiyasu の lint をかけ、見直し候補を返す PostToolUse フック（止めない）",
+  "version": "0.1.0",
+  "author": {
+    "name": "k1981"
+  },
+  "license": "MIT",
+  "keywords": ["lint", "japanese", "writing", "hooks"],
+  "userConfig": {
+    "exclude": {
+      "type": "string",
+      "title": "追加の対象外パス",
+      "description": "既定（CLAUDE.md・AGENTS.md・SKILL.md・MEMORY.md・.claude/ の下）に加えて lint しないファイルの glob。ファイル名か絶対パスに当てる。",
+      "multiple": true
+    },
+    "ignore_rules": {
+      "type": "string",
+      "title": "追加で外す規則",
+      "description": "既定（excess_list）に加えて候補から外す yomiyasu の規則 ID（例: pause_comma）。",
+      "multiple": true
+    },
+    "max_findings": {
+      "type": "string",
+      "title": "返す候補の上限",
+      "description": "Claude に返す候補の件数の上限。超えた分は件数と全件を見るコマンドだけ返す。",
+      "default": "8"
+    }
+  }
+}

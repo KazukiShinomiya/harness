@@ -25,6 +25,7 @@
 | `session-harness` | `SESSION_STATE.md` の読み込みと更新運用 | なし（hook による文脈注入 + skill）。失敗と不在は報告する |
 | `stepwise` | 手順を 1 件ずつ承認を得てから進める | なし（skill のみ。従うかはモデル次第） |
 | `herdr-view` | herdr の隣のペインに diff (hunk)・Markdown (leaf)・terraform plan を表示する | なし（skill のみ。herdr の外では使わない） |
+| `prose-lint` | 書いた Markdown に yomiyasu の lint をかけ、見直し候補を返す | なし（PostToolUse hook。止めない。[詳細](#prose-lint-は-yomiyasu-の-lint-を借りる)） |
 
 責務で分けてある。ガードレールだけ欲しい相手にセッション運用まで押し付けないため。
 
@@ -670,6 +671,28 @@ Claude Code のプラグインが `settings.json` で供給できるのは `agen
 を dotfiles 側の正本から用意するため。このマシンでは `setup.sh` が正本と `settings.machine.json` を
 マージしたプレーンコピーを置いている——symlink ではないので、正本を編集したら再実行が要る）
 ので、配布経路としては解決済み。現在は `permissions/` と `githooks/` に分けて持たせている。
+
+### prose-lint は yomiyasu の lint を借りる
+
+`prose-lint` は、Write / Edit / MultiEdit で書かれた `.md` に
+[yomiyasu](https://github.com/nanaism/yomiyasu) の `yomiyasu_lint.py` をかけ、見直し候補を
+`additionalContext` で Claude に、件数を `systemMessage` で人間に返す。グローバルの
+CLAUDE.md の「文の型」は書いてあるだけで、破っても何も起きなかった。その一部を機械で拾う。
+
+- **lint の写しは持たない。** yomiyasu はプラグインとして別に入れ
+  （`/plugin install yomiyasu@yomiyasu`）、場所は `~/.claude/plugins/installed_plugins.json`
+  の `installPath` から引く。上流の更新を追う手間をこのリポジトリへ移さないため。
+  `PROSE_LINT_YOMIYASU` で lint のパスを直に渡せる（テストはこれで偽物を使う）
+- **ファイルは標準入力で渡す。** lint は作業フォルダの外と、点で始まる部分を含むパスを
+  読まない（終了コード 2）。cwd はファイルの場所にして、プロジェクトの `.yomiyasu-words/` を拾わせる
+- **指示書は対象外。** CLAUDE.md・CLAUDE.local.md・AGENTS.md・SKILL.md・MEMORY.md と
+  `.claude/` の下。箇条書きと命令形が並ぶのが正しい形で、候補が雑音になる。`excess_list`
+  も既定で外す。足すなら `userConfig` の `exclude` と `ignore_rules`
+- **止めないが黙らない。** lint が見つからない・落ちた・時間切れ・出力が読めない・ファイルが
+  1MB を超える、のどれも理由を `systemMessage` で出して終了コード 0 で終わる。黙るのは
+  対象外のファイルと候補 0 件のときだけ
+- 候補は誤りの判定ではない。意味が保たれたかも読みやすさも lint は見ていない（yomiyasu の
+  docs/tools.md）。直すかどうかは文脈で決める
 
 ### 判定はトークン境界で行う
 

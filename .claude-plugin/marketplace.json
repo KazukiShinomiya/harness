@@ -46,6 +46,16 @@
         "name": "k1981"
       },
       "keywords": ["herdr", "hunk", "leaf", "terraform", "viewer"]
+    },
+    {
+      "name": "prose-lint",
+      "source": "./plugins/prose-lint",
+      "description": "書いた Markdown に yomiyasu の lint をかけ、見直し候補を返す PostToolUse フック（止めない）",
+      "version": "0.1.0",
+      "author": {
+        "name": "k1981"
+      },
+      "keywords": ["lint", "japanese", "writing", "hooks"]
     }
   ]
 }
