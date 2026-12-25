@@ -709,6 +709,42 @@ out=$(printf 'not json' | python3 "$PL" 2>/dev/null); rc=$?
 [ "$rc" -eq 0 ] && ok '壊れた入力でも終了コード 0（止めない）' || ng "壊れた入力で rc=$rc"
 contains '壊れた入力は黙らずに出す' 'JSON として読めない' "$(printf '%s' "$out" | sysmsg)"
 
+# Edit / MultiEdit では書き換えた行の候補だけを返す。偽の lint は 3 行目と 5 行目に候補を出す。
+printf '# t\n平らな行です。\nデータが静かに壊れます。\n\nこれは、試しです。\n' > "$TMP/pl/doc/edit.md"
+# ple <tool_input の JSON（file_path は自動で足す）> <tool_name> [env...]
+ple() {
+	ti="$1"; tn="$2"; shift 2
+	python3 -c 'import json,sys; ti=json.loads(sys.argv[1]); ti["file_path"]=sys.argv[3]
+print(json.dumps({"tool_name": sys.argv[2], "cwd": sys.argv[4], "tool_input": ti}))' \
+		"$ti" "$tn" "$TMP/pl/doc/edit.md" "$TMP/pl/doc" \
+		| env HOME="$TMP/pl/home" CLAUDE_CONFIG_DIR= PROSE_LINT_YOMIYASU="$FAKE" "$@" python3 "$PL" 2>/dev/null
+}
+ctx=$(ple '{"old_string":"x","new_string":"データが静かに壊れます。"}' Edit | decode)
+contains 'Edit は書き換えた行の候補を返す' 'metaphor_verb' "$ctx"
+lacks 'Edit は書き換えていない行の候補を返さない' 'pause_comma' "$ctx"
+contains 'Edit はファイル全体の件数も添える' '書き換えた行に見直し候補 1 件（ファイル全体では 2 件）' "$ctx"
+empty '候補の無い行だけを書き換えたら黙る' "$(ple '{"old_string":"x","new_string":"平らな行です。"}' Edit)"
+empty '消しただけの Edit は黙る' "$(ple '{"old_string":"x","new_string":""}' Edit)"
+contains '書き換えが複数行にまたがっても拾う' '見直し候補 2 件（' \
+	"$(ple '{"old_string":"x","new_string":"データが静かに壊れます。\n\nこれは、試しです。"}' Edit | decode)"
+contains 'MultiEdit は各編集の行を合わせる' '見直し候補 2 件（' \
+	"$(ple '{"edits":[{"old_string":"a","new_string":"データが静かに壊れます。"},{"old_string":"b","new_string":"これは、試しです。"}]}' MultiEdit | decode)"
+ctx=$(ple '{"old_string":"x","new_string":"どこにも無い文"}' Edit | decode)
+contains 'new_string が見つからなければ全体へ戻す' 'edit.md に見直し候補 2 件' "$ctx"
+lacks '全体へ戻したときは「書き換えた行」と書かない' '書き換えた行' "$ctx"
+cat > "$TMP/pl/docrule.py" <<'EOF'
+import json, sys
+sys.stdin.read()
+json.dump({"tool_version": "fake", "findings": [
+    {"rule": "excess_bold", "line": 3, "severity": "warn", "snippet": "太字数"},
+    {"rule": "metaphor_verb", "line": 3, "severity": "warn", "snippet": "壊れます"}]}, sys.stdout)
+EOF
+ctx=$(ple '{"old_string":"x","new_string":"データが静かに壊れます。"}' Edit PROSE_LINT_YOMIYASU="$TMP/pl/docrule.py" | decode)
+lacks 'Edit では文書全体の規則（excess_bold）を返さない' 'excess_bold' "$ctx"
+contains 'Edit でも行の規則は返す' 'metaphor_verb' "$ctx"
+contains 'Write では文書全体の規則も返す' 'excess_bold' \
+	"$(pl "$TMP/pl/doc/edit.md" PROSE_LINT_YOMIYASU="$TMP/pl/docrule.py" | decode)"
+
 # 本物の yomiyasu が入っている機でだけ、実物で 1 件確かめる（CI では入っていない）
 real=$(HOME="$REAL_HOME" python3 -c '
 import json, os, pathlib

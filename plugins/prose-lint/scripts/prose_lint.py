@@ -27,6 +27,8 @@ EXTS = (".md", ".markdown")
 EXCLUDE_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "SKILL.md", "MEMORY.md")
 # 文書の形によって当たり前に出る規則。人に見せる文書でも箇条書きが多いのは普通だ。
 IGNORE_RULES = ("excess_list",)
+# 文書全体で 1 件だけ出る規則。Edit / MultiEdit のときは返さない（changed_lines 参照）。
+DOC_RULES = ("excess_bold", "excess_list", "bold_label_list", "negative_parallelism_density")
 MAX_BYTES = 1024 * 1024
 TIMEOUT = 8
 SNIPPET = 80
@@ -100,6 +102,41 @@ def warn(reason):
     )
 
 
+def changed_lines(event, content):
+    """Edit / MultiEdit で書き換えた行（1 始まり）。ファイル全体を見るときは None。
+
+    書き換えた位置は new_string が今のファイルのどこにあるかで決める。tool_input だけで
+    決まり、tool_response の形に寄りかからない。同じ文字列が何か所にもあれば全部を
+    書き換えた行とみなす（多めに拾う方へ倒す）。1 か所も見つからなければ（直後に別の
+    書き込みがあったなど）、決められないので全体へ戻す。
+    """
+    tool = event.get("tool_name")
+    tool_input = event.get("tool_input") or {}
+    if tool == "Edit":
+        edits = [tool_input]
+    elif tool == "MultiEdit":
+        edits = tool_input.get("edits")
+        if not isinstance(edits, list):
+            return None
+    else:
+        return None
+    lines = set()
+    for edit in edits:
+        new = edit.get("new_string") if isinstance(edit, dict) else None
+        if not isinstance(new, str):
+            return None
+        if not new.strip():
+            continue  # 消しただけの編集には、検査する行が無い
+        start = content.find(new)
+        if start < 0:
+            return None
+        while start >= 0:
+            first = content.count("\n", 0, start) + 1
+            lines.update(range(first, first + new.rstrip("\n").count("\n") + 1))
+            start = content.find(new, start + 1)
+    return lines
+
+
 def one_line(text):
     text = " ".join(str(text).split())
     return text if len(text) <= SNIPPET else text[: SNIPPET - 1] + "…"
@@ -162,16 +199,31 @@ def main():
         f for f in report.get("findings", [])
         if isinstance(f, dict) and f.get("rule") not in ignore
     ]
+    total = len(findings)
+    scope = changed_lines(event, text.decode("utf-8", "replace"))
+    if scope is not None:
+        # 文書全体で 1 件だけ出る規則（太字の多さなど）は、書き換えた行の責任と言えないので外す
+        findings = [
+            f for f in findings
+            if f.get("rule") not in DOC_RULES and f.get("line") in scope
+        ]
     if not findings:
         return
 
     limit = option_int("max_findings", 8)
     shown = findings[:limit]
     version = report.get("tool_version", "?")
+    if scope is None:
+        where_text = "%s に見直し候補 %d 件" % (path, total)
+        short = "%s に見直し候補 %d 件" % (path.name, total)
+    else:
+        where_text = "%s の書き換えた行に見直し候補 %d 件（ファイル全体では %d 件）" % (
+            path, len(findings), total)
+        short = "%s の書き換えた行に見直し候補 %d 件" % (path.name, len(findings))
     lines = [
-        "prose-lint (yomiyasu %s): %s に見直し候補 %d 件。"
+        "prose-lint (yomiyasu %s): %s。"
         "誤りの判定ではない。文脈と照らして、直すかどうかを決めること。"
-        % (version, path, len(findings))
+        % (version, where_text)
     ]
     for f in shown:
         line = f.get("line")
@@ -188,7 +240,7 @@ def main():
 
     json.dump(
         {
-            "systemMessage": "prose-lint: %s に見直し候補 %d 件" % (path.name, len(findings)),
+            "systemMessage": "prose-lint: " + short,
             "hookSpecificOutput": {
                 "hookEventName": "PostToolUse",
                 "additionalContext": "\n".join(lines),
