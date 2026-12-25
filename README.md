@@ -694,6 +694,12 @@ CLAUDE.md の「文の型」は書いてあるだけで、破っても何も起�
 - 候補は誤りの判定ではない。意味が保たれたかも読みやすさも lint は見ていない（yomiyasu の
   docs/tools.md）。直すかどうかは文脈で決める
 
+**画面に届くことは実セッションで確認済み**（2026-12-25、v2.1.358 / WSL2、yomiyasu 3.6.1）。
+`/reload-plugins` の後に比喩動詞を仕込んだ `.md` を Write させると、人間の画面に
+`PostToolUse:Write says: prose-lint: prose-lint-probe.md に見直し候補 5 件` が出た。
+Claude 側には `additionalContext` で候補 5 件の一覧が届いた。うち 1 件は見出し `# 検証用` への
+`metaphor_label` で、外れと読んでいる。続くようなら `ignore_rules` で外す。
+
 ### 判定はトークン境界で行う
 
 `irreversible_ops.py` は部分文字列一致ではなく `shlex` でトークン分割してから照合する。

@@ -1,8 +1,13 @@
 # SESSION_STATE
 
-最終更新: 2026-11-08
+最終更新: 2026-12-25
 
 ## 現在の状況
+
+2026-12-25 に **`prose-lint` プラグインを足した**（`b6d003a`、push 済み、Actions の tests は success）。
+書いた `.md` に yomiyasu（`nanaism/yomiyasu`、別に入れるプラグイン）の lint をかけ、候補を返す。
+止めないが黙らない。`tests/run.sh` は **205 項目すべて成功**。この機では user スコープで導入済みで、
+画面に `systemMessage` が出ることも人間が目視した（README「prose-lint は yomiyasu の lint を借りる」）。
 
 多層防御は**四層**のまま。2026-11-08 に guardrails の判定器を作り直した。コマンドを単純コマンドに分けてから意味で判定する形で、共通部品は `plugins/guardrails/scripts/_shell.py` だ。`tests/run.sh` は **184 項目すべて成功**した。`68d5399` を push し、GitHub Actions の tests も success だった（`gh run list` で確認）。
 **リポジトリは public**（<https://github.com/KazukiShinomiya/harness>）。push する前に、自宅の IP、VPS の IP、ドメイン、メールアドレスが入っていないかを grep で確かめること（11-08 は 0 件だった）。
@@ -71,7 +76,17 @@ Codex（OpenAI）を**レビュー専用**で使い始めた。入口は dotfile
 表は「permissions 12 件・git 層適用済み・OS/FS 層適用済み」と書いていたが、この機では
 三層とも入っていなかった。診断を入れた初日にそれが露見した。
 
-## 前回の戦果（2026-11-08）
+## 前回の戦果（2026-12-25: prose-lint）
+
+- グローバルの CLAUDE.md の「文の型」は書いてあるだけで、破っても何も起きなかった。その一部を、yomiyasu の lint で機械的に拾う形にした
+- lint の写しは持たない。`installed_plugins.json` の `installPath` から引く
+- 対象外は、指示書（CLAUDE.md・AGENTS.md・SKILL.md・MEMORY.md・`.claude/` の下）と `excess_list`
+- 最初の版は、異常を握り潰す fail-open だった。README の「黙らない」方針と食い違うので、異常時は理由を `systemMessage` で出すように直した
+- tests/run.sh の後半は HOME を差し替える。導入済みの実物を探す検査のために、冒頭で `REAL_HOME` を控えた
+- install.sh には足していない。stepwise・herdr-view と同じ任意の扱いで、yomiyasu が前提だからだ
+- Codex レビューは枠切れ（終了コード 7）で受けていない
+
+## それ以前の戦果（2026-11-08）
 
 詳細と根拠は `docs/redteam/2026-11-08/README.md` にある。
 
@@ -189,6 +204,9 @@ deny は再起動不要で即座に効くため、先に入れるとエージェ
 
 ## 次の行動
 
+0. **prose-lint を Codex にかけ直す**（12/27 8:03 以降に枠が戻る）。対象は `b6d003a`。
+   あわせて、日常で候補がうるさすぎないか、外れが多い規則（見出しへの `metaphor_label` など）が
+   無いかを見て、`ignore_rules` の既定に足すかを決める
 1. **（11-08 の修正の後）実セッションでの使い心地を見る。** 読むだけの操作 24 件で誤検出が無いことは
    テストで確かめた。だが、日常で確認が増えすぎていないかは未確認だ。cwd を使って絶対パスにしたので、
    `~/repos/dotfiles` の中で相対パスに書き込んでも確認が出る（Edit ツールと揃った）。うるさければ、
